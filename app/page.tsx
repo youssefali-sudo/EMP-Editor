@@ -1,5 +1,7 @@
 "use client";
 
+import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
+
 import { useMemo, useRef, useState } from "react";
 import {
   ArrowUpRight, Bell, ChevronDown, Clapperboard, Cloud, FilePlus2,
@@ -22,6 +24,17 @@ export default function HomePage() {
   const [exportStatus, setExportStatus] = useState("");
   const [showEditor, setShowEditor] = useState(false);
   const [mobileMenu, setMobileMenu] = useState(false);
+  const [pdfBytes, setPdfBytes] = useState<Uint8Array | null>(null);
+  const [pdfName, setPdfName] = useState("Untitled document");
+  const [pdfPreviewUrl, setPdfPreviewUrl] = useState("");
+  const [pdfText, setPdfText] = useState("Your text here");
+  const [pdfPageNumber, setPdfPageNumber] = useState(1);
+  const [pdfFontSize, setPdfFontSize] = useState(24);
+  const [pdfX, setPdfX] = useState(60);
+  const [pdfY, setPdfY] = useState(700);
+  const [pdfColor, setPdfColor] = useState("#17191f");
+  const [pdfPages, setPdfPages] = useState(1);
+  const [pdfStatus, setPdfStatus] = useState("");
   const videoRef = useRef<HTMLVideoElement>(null);
   const [projects, setProjects] = useState<Project[]>([
     { id: 1, title: "Brand film — Summer collection", type: "Video", updated: "Edited yesterday", tone: "blue" },
@@ -123,6 +136,87 @@ export default function HomePage() {
     }
   }
 
+  function setPdfPreview(blob: Blob) {
+    const nextUrl = URL.createObjectURL(blob);
+    if (pdfPreviewUrl) URL.revokeObjectURL(pdfPreviewUrl);
+    setPdfPreviewUrl(nextUrl);
+  }
+
+  async function createBlankPdf() {
+    const doc = await PDFDocument.create();
+    doc.addPage([595.28, 841.89]);
+    const bytes = await doc.save();
+    setPdfBytes(bytes);
+    setPdfPages(1);
+    setPdfPageNumber(1);
+    setPdfName("Untitled document");
+    setPdfPreview(new Blob([bytes as BlobPart], { type: "application/pdf" }));
+    setPdfStatus("Blank A4 document created. Add text or pages, then export.");
+    setActive("PDF editor");
+  }
+
+  async function importPdf(file?: File) {
+    if (!file) return;
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const doc = await PDFDocument.load(bytes);
+      setPdfBytes(bytes);
+      setPdfPages(doc.getPageCount());
+      setPdfPageNumber(1);
+      setPdfName(file.name.replace(/\\.pdf$/i, ""));
+      setPdfPreview(new Blob([bytes as BlobPart], { type: "application/pdf" }));
+      setPdfStatus("PDF imported locally. Add text overlays or pages, then export your edited copy.");
+      setActive("PDF editor");
+    } catch {
+      setPdfStatus("Could not open this PDF. It may be password-protected or damaged.");
+    }
+  }
+
+  async function addPdfText() {
+    if (!pdfBytes) return;
+    try {
+      const doc = await PDFDocument.load(pdfBytes);
+      const page = doc.getPage(Math.min(Math.max(pdfPageNumber - 1, 0), doc.getPageCount() - 1));
+      const font = await doc.embedFont(StandardFonts.Helvetica);
+      const hex = pdfColor.replace("#", "");
+      const r = parseInt(hex.slice(0, 2), 16) / 255;
+      const g = parseInt(hex.slice(2, 4), 16) / 255;
+      const b = parseInt(hex.slice(4, 6), 16) / 255;
+      page.drawText(pdfText, { x: pdfX, y: pdfY, size: pdfFontSize, font, color: rgb(r, g, b), maxWidth: Math.max(80, page.getWidth() - pdfX - 24), lineHeight: pdfFontSize * 1.25 });
+      const bytes = await doc.save();
+      setPdfBytes(bytes);
+      setPdfPages(doc.getPageCount());
+      setPdfPreview(new Blob([bytes as BlobPart], { type: "application/pdf" }));
+      setPdfStatus("Text added to the selected page. Export to save the edited PDF.");
+    } catch {
+      setPdfStatus("Could not add text to this page. Check the page number and try again.");
+    }
+  }
+
+  async function addPdfPage() {
+    if (!pdfBytes) return;
+    const doc = await PDFDocument.load(pdfBytes);
+    doc.addPage([595.28, 841.89]);
+    const bytes = await doc.save();
+    setPdfBytes(bytes);
+    setPdfPages(doc.getPageCount());
+    setPdfPageNumber(doc.getPageCount());
+    setPdfPreview(new Blob([bytes as BlobPart], { type: "application/pdf" }));
+    setPdfStatus("A new A4 page was added.");
+  }
+
+  function exportPdf() {
+    if (!pdfBytes) return;
+    const blob = new Blob([pdfBytes as BlobPart], { type: "application/pdf" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = (pdfName || "emp-document").replace(/\\.pdf$/i, "") + "-edited.pdf";
+    link.click();
+    URL.revokeObjectURL(url);
+    setPdfStatus("Your PDF has been exported to your device.");
+  }
+
   function addProject(type: "Video" | "PDF") {
     if (type === "Video") {
       document.getElementById("video-upload")?.click();
@@ -146,6 +240,7 @@ export default function HomePage() {
   return (
     <main className="app-shell">
       <input id="video-upload" type="file" accept="video/*" hidden onChange={e => openVideo(e.target.files?.[0])} />
+      <input id="pdf-upload" type="file" accept="application/pdf,.pdf" hidden onChange={e => importPdf(e.target.files?.[0])} />
       <aside className={`sidebar ${mobileMenu ? "sidebar-open" : ""}`}>
         <a className="brand" href="#"><span className="brand-mark">E</span><span>EMP<span className="brand-light"> Editor</span></span><span className="brand-beta">BETA</span></a>
         <button className="create-button" onClick={() => document.getElementById("video-upload")?.click()}><Plus size={18}/> Create a design <ChevronDown size={15}/></button>
@@ -191,7 +286,22 @@ export default function HomePage() {
             </div>
           </div>
         ) : active === "PDF editor" ? (
-          <div className="editor-page"><div className="editor-heading"><div><div className="eyebrow">DOCUMENT STUDIO</div><h1>PDF design studio</h1><p>Create polished documents and edit existing PDFs.</p></div><button className="primary-button" onClick={() => alert("PDF canvas tools are coming in the next build.")}><Plus size={17}/> New document</button></div><div className="pdf-empty"><div className="pdf-icon"><FileText size={30}/></div><h2>Your document canvas starts here.</h2><p>Design from a blank page, bring in an existing PDF, and style every detail.</p><div className="pdf-actions"><button className="primary-button" onClick={() => alert("The editable PDF canvas is part of the next build.")}><FilePlus2 size={17}/> Create a PDF</button><button className="outline-button" onClick={() => alert("PDF import is coming soon.")}><Upload size={17}/> Import existing PDF</button></div></div></div>
+          <div className="editor-page">
+            <div className="editor-heading"><div><div className="eyebrow">DOCUMENT STUDIO / LOCAL PDF EDITING</div><h1>{pdfName}</h1><p>Import a PDF or create an A4 document. Changes stay in this browser.</p></div><div className="pdf-top-actions"><button className="outline-button" onClick={() => document.getElementById("pdf-upload")?.click()}><Upload size={15}/> Import PDF</button><button className="primary-button" onClick={createBlankPdf}><Plus size={15}/> New document</button></div></div>
+            {!pdfBytes ? <div className="pdf-empty"><div className="pdf-icon"><FileText size={30}/></div><h2>Your document canvas starts here.</h2><p>Create a blank A4 PDF or import an existing document to add text and pages.</p><div className="pdf-actions"><button className="primary-button" onClick={createBlankPdf}><FilePlus2 size={17}/> Create a PDF</button><button className="outline-button" onClick={() => document.getElementById("pdf-upload")?.click()}><Upload size={17}/> Import existing PDF</button></div></div> :
+            <div className="pdf-workspace">
+              <aside className="pdf-tools"><h3><Type size={16}/> Add text</h3><label>Text content<textarea value={pdfText} onChange={e => setPdfText(e.target.value)} rows={3}/></label>
+                <div className="pdf-field-grid"><label>Page<input type="number" min="1" max={pdfPages} value={pdfPageNumber} onChange={e => setPdfPageNumber(Math.max(1,Math.min(pdfPages,Number(e.target.value)||1)))}/></label><label>Font size<input type="number" min="8" max="96" value={pdfFontSize} onChange={e => setPdfFontSize(Math.max(8,Math.min(96,Number(e.target.value)||8)))}/></label><label>X position<input type="number" min="0" value={pdfX} onChange={e => setPdfX(Math.max(0,Number(e.target.value)||0))}/></label><label>Y position<input type="number" min="0" value={pdfY} onChange={e => setPdfY(Math.max(0,Number(e.target.value)||0))}/></label></div>
+                <label className="pdf-color-label">Text color<input type="color" value={pdfColor} onChange={e => setPdfColor(e.target.value)}/></label>
+                <button className="primary-button pdf-wide" onClick={addPdfText}><Plus size={15}/> Apply text to page</button>
+                <button className="outline-button pdf-wide" onClick={addPdfPage}><FilePlus2 size={15}/> Add A4 page</button>
+                <button className="primary-button pdf-wide" onClick={exportPdf}><Download size={15}/> Export edited PDF</button>
+                <div className="pdf-page-count">{pdfPages} page{pdfPages===1?"":"s"} in document</div>
+                {pdfStatus && <p className="export-status" role="status">{pdfStatus}</p>}
+              </aside>
+              <div className="pdf-preview-panel"><div className="pdf-preview-toolbar"><b>Document preview</b><span>Page {pdfPageNumber} / {pdfPages}</span></div><iframe title="PDF document preview" src={pdfPreviewUrl} /></div>
+            </div>}
+          </div>
         ) : (
           <div className="dashboard">
             <div className="welcome-row"><div><div className="eyebrow">YOUR CREATIVE WORKSPACE</div><h1>Make something <span>remarkable.</span></h1><p>One space for video stories, beautiful documents, and big ideas.</p></div><div className="welcome-spark"><Sparkles size={25}/></div></div>
