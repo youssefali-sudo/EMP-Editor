@@ -16,6 +16,10 @@ export default function HomePage() {
   const [query, setQuery] = useState("");
   const [videoUrl, setVideoUrl] = useState("");
   const [videoName, setVideoName] = useState("");
+  const [trimStart, setTrimStart] = useState(0);
+  const [trimEnd, setTrimEnd] = useState(0);
+  const [isExporting, setIsExporting] = useState(false);
+  const [exportStatus, setExportStatus] = useState("");
   const [showEditor, setShowEditor] = useState(false);
   const [mobileMenu, setMobileMenu] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -31,8 +35,92 @@ export default function HomePage() {
     if (videoUrl) URL.revokeObjectURL(videoUrl);
     setVideoUrl(URL.createObjectURL(file));
     setVideoName(file.name);
+    setTrimStart(0);
+    setTrimEnd(0);
+    setExportStatus("");
     setShowEditor(true);
     setActive("Video editor");
+  }
+
+  function setTrimPoint(point: "start" | "end") {
+    const video = videoRef.current;
+    if (!video) return;
+    if (point === "start") setTrimStart(Math.min(video.currentTime, Math.max(0, trimEnd - 0.1)));
+    else setTrimEnd(Math.max(video.currentTime, trimStart + 0.1));
+  }
+
+  async function previewTrim() {
+    const video = videoRef.current;
+    if (!video) return;
+    video.currentTime = trimStart;
+    await video.play();
+    const stopAt = () => {
+      if (video.currentTime >= trimEnd) {
+        video.pause();
+        video.removeEventListener("timeupdate", stopAt);
+      }
+    };
+    video.addEventListener("timeupdate", stopAt);
+  }
+
+  async function exportTrim() {
+    const video = videoRef.current as (HTMLVideoElement & { captureStream?: () => MediaStream; mozCaptureStream?: () => MediaStream }) | null;
+    if (!video || !video.duration || trimEnd <= trimStart) return;
+    const capture = video.captureStream || video.mozCaptureStream;
+    if (!capture || !window.MediaRecorder) {
+      setExportStatus("This browser does not support local video export. Try a recent version of Chrome or Edge.");
+      return;
+    }
+    setIsExporting(true);
+    setExportStatus("Preparing your clip…");
+    const stream = capture.call(video);
+    const mimeType = MediaRecorder.isTypeSupported("video/webm;codecs=vp9,opus")
+      ? "video/webm;codecs=vp9,opus"
+      : MediaRecorder.isTypeSupported("video/webm;codecs=vp8,opus") ? "video/webm;codecs=vp8,opus" : "video/webm";
+    const recorder = new MediaRecorder(stream, { mimeType });
+    const chunks: BlobPart[] = [];
+    recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
+    recorder.onerror = () => {
+      setIsExporting(false);
+      setExportStatus("Export failed. Please try again in Chrome.");
+      stream.getTracks().forEach(track => track.stop());
+    };
+    recorder.onstop = () => {
+      const blob = new Blob(chunks, { type: mimeType });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = (videoName.replace(/\\.[^.]+$/, "") || "emp-editor-clip") + "-trimmed.webm";
+      link.click();
+      URL.revokeObjectURL(url);
+      stream.getTracks().forEach(track => track.stop());
+      setIsExporting(false);
+      setExportStatus("Your trimmed video was exported as a WebM file.");
+    };
+    try {
+      video.pause();
+      if (Math.abs(video.currentTime - trimStart) > 0.05) {
+        await new Promise<void>(resolve => {
+          video.addEventListener("seeked", () => resolve(), { once: true });
+          video.currentTime = trimStart;
+        });
+      }
+      recorder.start(250);
+      await video.play();
+      setExportStatus("Recording the selected section in real time…");
+      const stopAtEnd = () => {
+        if (video.currentTime >= trimEnd) {
+          video.pause();
+          video.removeEventListener("timeupdate", stopAtEnd);
+          if (recorder.state !== "inactive") recorder.stop();
+        }
+      };
+      video.addEventListener("timeupdate", stopAtEnd);
+    } catch {
+      if (recorder.state !== "inactive") recorder.stop();
+      setIsExporting(false);
+      setExportStatus("Could not start export. Press play once, then try again.");
+    }
   }
 
   function addProject(type: "Video" | "PDF") {
@@ -84,11 +172,22 @@ export default function HomePage() {
 
         {showEditor && videoUrl ? (
           <div className="editor-page">
-            <div className="editor-heading"><div><div className="eyebrow">VIDEO STUDIO / LOCAL PREVIEW</div><h1>{videoName}</h1><p>Your video is previewed locally in this browser.</p></div><button className="outline-button" onClick={() => {setShowEditor(false); setActive("Home");}}>Back to workspace</button></div>
+            <div className="editor-heading"><div><div className="eyebrow">VIDEO STUDIO / LOCAL EDITING</div><h1>{videoName}</h1><p>Trim and export a selected section. Your source file stays in this browser.</p></div><button className="outline-button" onClick={() => {setShowEditor(false); setActive("Home");}}>Back to workspace</button></div>
             <div className="editor-layout">
-              <div className="tool-rail"><button className="tool-active"><Scissors/><span>Trim</span></button><button><Type/><span>Text</span></button><button><Music2/><span>Audio</span></button><button><WandSparkles/><span>Effects</span></button></div>
-              <div className="preview-column"><div className="video-stage"><video ref={videoRef} src={videoUrl} controls playsInline /></div><div className="timeline-card"><div className="timeline-top"><b>Timeline</b><span>Local media · No upload</span></div><div className="track-label"><Film size={15}/> Video 1</div><div className="timeline-track"><div className="clip-block"><span>{videoName}</span></div></div><div className="track-label"><Music2 size={15}/> Audio</div><div className="timeline-track empty-track"><span>Drop audio here (coming soon)</span></div></div></div>
-              <aside className="properties"><h3>Properties</h3><label>Media file</label><div className="file-chip"><Film size={17}/><span>{videoName}</span><Check size={15}/></div><label>Quick actions</label><button className="property-button" onClick={() => videoRef.current?.play()}><Play size={16}/> Preview video</button><button className="property-button" onClick={() => document.getElementById("video-upload")?.click()}><Upload size={16}/> Replace video</button><div className="coming-note"><Sparkles size={16}/><span>Multi-track editing, trimming, text and export tools are being built next.</span></div></aside>
+              <div className="tool-rail"><button className="tool-active"><Scissors/><span>Trim</span></button><button title="Text tools coming next"><Type/><span>Text</span></button><button title="Audio tools coming next"><Music2/><span>Audio</span></button><button title="Effects coming next"><WandSparkles/><span>Effects</span></button></div>
+              <div className="preview-column"><div className="video-stage"><video ref={videoRef} src={videoUrl} controls playsInline onLoadedMetadata={e => setTrimEnd(e.currentTarget.duration || 0)} /></div>
+                <div className="timeline-card"><div className="timeline-top"><b>Trim your clip</b><span>Local processing · No upload</span></div>
+                  <div className="trim-controls">
+                    <label>Start (seconds)<input type="number" min="0" max={Math.max(0, trimEnd - 0.1)} step="0.1" value={trimStart} onChange={e => setTrimStart(Math.max(0, Math.min(Number(e.target.value), Math.max(0, trimEnd - 0.1))))}/></label>
+                    <label>End (seconds)<input type="number" min={trimStart + 0.1} max={trimEnd || undefined} step="0.1" value={trimEnd} onChange={e => setTrimEnd(Math.max(trimStart + 0.1, Number(e.target.value)))}/></label>
+                    <button className="property-button" onClick={() => setTrimPoint("start")}>Set start at playhead</button>
+                    <button className="property-button" onClick={() => setTrimPoint("end")}>Set end at playhead</button>
+                  </div>
+                  <div className="trim-actions"><button className="primary-button" onClick={previewTrim}><Play size={15}/> Preview selection</button><button className="primary-button" disabled={isExporting || trimEnd <= trimStart} onClick={exportTrim}><Download size={15}/>{isExporting ? "Exporting…" : "Export trimmed video"}</button></div>
+                  {exportStatus && <p className="export-status" role="status">{exportStatus}</p>}
+                </div>
+              </div>
+              <aside className="properties"><h3>Properties</h3><label>Media file</label><div className="file-chip"><Film size={17}/><span>{videoName}</span><Check size={15}/></div><label>Clip duration</label><div className="file-chip">{Math.max(0, trimEnd - trimStart).toFixed(1)} seconds selected</div><label>Quick actions</label><button className="property-button" onClick={() => videoRef.current?.play()}><Play size={16}/> Play full video</button><button className="property-button" onClick={() => document.getElementById("video-upload")?.click()}><Upload size={16}/> Replace video</button><div className="coming-note"><Sparkles size={16}/><span>Export runs in real time and creates a WebM file. Advanced timeline, titles, and effects are next.</span></div></aside>
             </div>
           </div>
         ) : active === "PDF editor" ? (
