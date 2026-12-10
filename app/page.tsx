@@ -150,7 +150,7 @@ export default function HomePage() {
     setPdfPages(1);
     setPdfPageNumber(1);
     setPdfName("Untitled document");
-    setPdfPreview(new Blob([bytes as BlobPart], { type: "application/pdf" }));
+    setPdfPreview(new Blob([bytes.slice().buffer as ArrayBuffer], { type: "application/pdf" }));
     setPdfStatus("Blank A4 document created. Add text or pages, then export.");
     setActive("PDF editor");
   }
@@ -164,7 +164,7 @@ export default function HomePage() {
       setPdfPages(doc.getPageCount());
       setPdfPageNumber(1);
       setPdfName(file.name.replace(/\\.pdf$/i, ""));
-      setPdfPreview(new Blob([bytes as BlobPart], { type: "application/pdf" }));
+      setPdfPreview(new Blob([bytes.slice().buffer as ArrayBuffer], { type: "application/pdf" }));
       setPdfStatus("PDF imported locally. Add text overlays or pages, then export your edited copy.");
       setActive("PDF editor");
     } catch {
@@ -186,7 +186,7 @@ export default function HomePage() {
       const bytes = await doc.save();
       setPdfBytes(bytes);
       setPdfPages(doc.getPageCount());
-      setPdfPreview(new Blob([bytes as BlobPart], { type: "application/pdf" }));
+      setPdfPreview(new Blob([bytes.slice().buffer as ArrayBuffer], { type: "application/pdf" }));
       setPdfStatus("Text added to the selected page. Export to save the edited PDF.");
     } catch {
       setPdfStatus("Could not add text to this page. Check the page number and try again.");
@@ -201,7 +201,7 @@ export default function HomePage() {
     setPdfBytes(bytes);
     setPdfPages(doc.getPageCount());
     setPdfPageNumber(doc.getPageCount());
-    setPdfPreview(new Blob([bytes as BlobPart], { type: "application/pdf" }));
+    setPdfPreview(new Blob([bytes.slice().buffer as ArrayBuffer], { type: "application/pdf" }));
     setPdfStatus("A new A4 page was added.");
   }
 
